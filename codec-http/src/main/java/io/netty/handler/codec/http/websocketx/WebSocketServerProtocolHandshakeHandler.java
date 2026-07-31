@@ -83,7 +83,7 @@ class WebSocketServerProtocolHandshakeHandler extends ChannelInboundHandlerAdapt
                     WebSocketServerProtocolHandler.setHandshaker(ctx.channel(), handshaker);
                     ctx.pipeline().remove(this);
 
-                    final ChannelFuture handshakeFuture = handshaker.handshake(ctx.channel(), req);
+                    final ChannelFuture handshakeFuture = handshaker.handshake(ctx, req);
                     handshakeFuture.addListener(future -> {
                         if (!future.isSuccess()) {
                             localHandshakePromise.tryFailure(future.cause());
