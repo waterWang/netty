@@ -173,9 +173,26 @@ public abstract class WebSocketServerHandshaker {
      *              HTTP Request
      * @return future
      *              The {@link ChannelFuture} which is notified once the opening handshake completes
+     * @deprecated Use {@link #handshake(ChannelHandlerContext, FullHttpRequest)} instead
      */
+    @Deprecated
     public ChannelFuture handshake(Channel channel, FullHttpRequest req) {
         return handshake(channel, req, null, channel.newPromise());
+    }
+
+    /**
+     * Performs the opening handshake. When call this method you <strong>MUST NOT</strong> retain the
+     * {@link FullHttpRequest} which is passed in.
+     *
+     * @param ctx
+     *              ChannelHandlerContext
+     * @param req
+     *              HTTP Request
+     * @return future
+     *              The {@link ChannelFuture} which is notified once the opening handshake completes
+     */
+    public ChannelFuture handshake(ChannelHandlerContext ctx, FullHttpRequest req) {
+        return handshake(ctx, req, null, ctx.newPromise());
     }
 
     /**
@@ -193,7 +210,9 @@ public abstract class WebSocketServerHandshaker {
      *            the {@link ChannelPromise} to be notified when the opening handshake is done
      * @return future
      *            the {@link ChannelFuture} which is notified when the opening handshake is done
+     * @deprecated Use {@link #handshake(ChannelHandlerContext, FullHttpRequest, HttpHeaders, ChannelPromise)} instead
      */
+    @Deprecated
     public final ChannelFuture handshake(Channel channel, FullHttpRequest req,
                                             HttpHeaders responseHeaders, final ChannelPromise promise) {
 
@@ -229,6 +248,68 @@ public abstract class WebSocketServerHandshaker {
             p.addBefore(encoderName, "wsencoder", newWebSocketEncoder());
         }
         channel.writeAndFlush(response).addListener(future -> {
+            if (future.isSuccess()) {
+                ChannelPipeline p1 = channel.pipeline();
+                p1.remove(encoderName);
+                promise.setSuccess();
+            } else {
+                promise.setFailure(future.cause());
+            }
+        });
+        return promise;
+    }
+
+    /**
+     * Performs the opening handshake
+     *
+     * When call this method you <strong>MUST NOT</strong> retain the {@link FullHttpRequest} which is passed in.
+     *
+     * @param ctx
+     *            ChannelHandlerContext
+     * @param req
+     *            HTTP Request
+     * @param responseHeaders
+     *            Extra headers to add to the handshake response or {@code null} if no extra headers should be added
+     * @param promise
+     *            the {@link ChannelPromise} to be notified when the opening handshake is done
+     * @return future
+     *            the {@link ChannelFuture} which is notified when the opening handshake is done
+     */
+    public final ChannelFuture handshake(ChannelHandlerContext callerCtx, FullHttpRequest req,
+                                            HttpHeaders responseHeaders, final ChannelPromise promise) {
+        Channel channel = callerCtx.channel();
+        if (logger.isDebugEnabled()) {
+            logger.debug("{} WebSocket version {} server handshake", channel, version());
+        }
+        FullHttpResponse response = newHandshakeResponse(req, responseHeaders);
+        ChannelPipeline p = channel.pipeline();
+        if (p.get(HttpObjectAggregator.class) != null) {
+            p.remove(HttpObjectAggregator.class);
+        }
+        if (p.get(HttpContentCompressor.class) != null) {
+            p.remove(HttpContentCompressor.class);
+        }
+        ChannelHandlerContext decoderCtx = p.context(HttpRequestDecoder.class);
+        final String encoderName;
+        if (decoderCtx == null) {
+            // this means the user use an HttpServerCodec
+            decoderCtx = p.context(HttpServerCodec.class);
+            if (decoderCtx == null) {
+                promise.setFailure(
+                        new IllegalStateException("No HttpDecoder and no HttpServerCodec in the pipeline"));
+                response.release();
+                return promise;
+            }
+            p.addBefore(decoderCtx.name(), "wsencoder", newWebSocketEncoder());
+            p.addBefore(decoderCtx.name(), "wsdecoder", newWebsocketDecoder());
+            encoderName = decoderCtx.name();
+        } else {
+            p.replace(decoderCtx.name(), "wsdecoder", newWebsocketDecoder());
+
+            encoderName = p.context(HttpResponseEncoder.class).name();
+            p.addBefore(encoderName, "wsencoder", newWebSocketEncoder());
+        }
+        callerCtx.writeAndFlush(response).addListener(future -> {
             if (future.isSuccess()) {
                 ChannelPipeline p1 = channel.pipeline();
                 p1.remove(encoderName);
